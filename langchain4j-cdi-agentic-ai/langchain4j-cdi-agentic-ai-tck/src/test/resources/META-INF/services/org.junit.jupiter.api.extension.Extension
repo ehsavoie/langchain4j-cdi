@@ -1,0 +1,2 @@
+dev.langchain4j.cdi.agenticai.tck.EmbeddedContainerLifecycleMethods
+dev.langchain4j.cdi.agenticai.tck.ServerAbortedTests

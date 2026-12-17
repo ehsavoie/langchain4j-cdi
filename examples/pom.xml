@@ -20,6 +20,7 @@
         <module>liberty-car-booking</module>
         <module>payara-car-booking</module>
         <module>quarkus-car-booking</module>
+        <module>quarkus-jakarta-agent</module>
         <module>car-booking-mcp</module>
         <module>liberty-car-booking-mcp</module>
         <module>wildfly-car-booking</module>
