@@ -228,7 +228,7 @@ Use one extension, not both. Where both kinds run (Weld), the deployment fails a
 
 ## Example
 
-`examples/quarkus-jakarta-agent` is a complete application on Quarkus: one agent that advises on the car to rent, a REST resource that fires its event, and the chat model declared in `application.properties`.
+`examples/quarkus-jakarta-agent` is a complete application on Quarkus: one agent that advises on the car to rent, a REST resource that fires its event, and the chat model declared in `application.properties`. `examples/wildfly-jakarta-agent` is the same agent as a WAR on WildFly, with the portable extension and the chat model declared in `META-INF/microprofile-config.properties`.
 
 ## Limits
 

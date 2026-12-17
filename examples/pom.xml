@@ -24,6 +24,7 @@
         <module>car-booking-mcp</module>
         <module>liberty-car-booking-mcp</module>
         <module>wildfly-car-booking</module>
+        <module>wildfly-jakarta-agent</module>
     </modules>
 
     <dependencyManagement>

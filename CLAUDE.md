@@ -299,6 +299,7 @@ All examples demonstrate a car booking application with chat, fraud detection, a
 - `examples/liberty-car-booking` and `examples/liberty-car-booking-mcp`
 - `examples/car-booking-mcp` (MCP server demo)
 - `examples/quarkus-jakarta-agent` (a Jakarta Agentic AI agent on Quarkus; its tests need no Ollama)
+- `examples/wildfly-jakarta-agent` (the same agent as a WAR on WildFly, with the portable extension; `RentalAdvisorIT` runs at `verify` on the provisioned server, without Ollama)
 - `examples/payara-car-booking` (currently broken - always exclude)
 
 ### Running Examples
