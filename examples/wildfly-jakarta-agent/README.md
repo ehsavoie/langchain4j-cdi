@@ -68,6 +68,6 @@ dev.langchain4j.cdi.agentic-ai.chat-model-name=chat-model
 
 ## Tests
 
-`mvn verify` needs no Ollama. `RentalAdvisorIT` starts the provisioned server with Arquillian and deploys the WAR the build made a second time, with one class added: `CannedModel`, a `LargeLanguageModel` bean of the application, which takes the place of the one langchain4j-cdi provides. The server also has the application itself, with its Ollama configuration: the test only sends it an inquiry that stops before the model.
+`mvn verify` needs no Ollama. `RentalAdvisorIT` starts the provisioned server with Arquillian, with one system property that gives the address of Ollama: the one of `OllamaStub`, a small HTTP server of the tests that answers the chat requests in its place. The application is deployed as the build packaged it, so the tests go from the REST resource to the request the chat model sends, and check that request: the model of the configuration, the system message of `@LlmSettings`, and the prompt of the agent.
 
-The ports 8080 and 9990 must be free: stop the example before running the tests.
+The ports 8080 and 9990 of the server and 18434 of the stub must be free: stop the example before running the tests. Another port for the stub: `-Dollama.stub.port=...`.

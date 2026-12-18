@@ -13,8 +13,8 @@ import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import jakarta.ai.agent.Action;
 import jakarta.ai.agent.Agent;
 import jakarta.ai.agent.Decision;
-import jakarta.ai.agent.HandleException;
 import jakarta.ai.agent.LargeLanguageModel;
+import jakarta.ai.agent.OnException;
 import jakarta.ai.agent.Outcome;
 import jakarta.ai.agent.Result;
 import jakarta.ai.agent.Trigger;
@@ -451,12 +451,12 @@ class WorkflowEngineTest {
             }
         }
 
-        @HandleException
+        @OnException
         void onState(IllegalStateException e) {
             trace.add("onState");
         }
 
-        @HandleException
+        @OnException
         void onDomain(DomainException e, Failure failure) {
             trace.add("onDomain");
             handled = e;
@@ -465,7 +465,7 @@ class WorkflowEngineTest {
             }
         }
 
-        @HandleException
+        @OnException
         void onSpecific(SpecificException e) {
             trace.add("onSpecific");
             handled = e;
@@ -610,7 +610,7 @@ class WorkflowEngineTest {
             trace.add("finish");
         }
 
-        @HandleException
+        @OnException
         void onDomain(DomainException e) {
             trace.add("handler");
         }
@@ -1138,7 +1138,7 @@ class WorkflowEngineTest {
             trace.add("finish");
         }
 
-        @HandleException
+        @OnException
         void onAnything(Exception e) {
             trace.add("handled " + e.getClass().getSimpleName());
         }
@@ -1167,7 +1167,7 @@ class WorkflowEngineTest {
             throw new DomainException("boom");
         }
 
-        @HandleException
+        @OnException
         void onDomain(DomainException e) {
             trace.add("destroyed when handled: " + DependentHelper.DESTROYED.get());
         }
@@ -1267,7 +1267,7 @@ class WorkflowEngineTest {
             trace.add("finish");
         }
 
-        @HandleException
+        @OnException
         void onViolation(ConstraintViolationException e) {
             trace.add("violations: " + e.getConstraintViolations().size());
         }

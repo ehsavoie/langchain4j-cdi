@@ -37,6 +37,21 @@ class WorkflowContractTest {
     }
 
     @Test
+    void aValueIsFoundByItsPrimitiveTypeToo() {
+        DefaultWorkflowState state = new DefaultWorkflowState("event", String.class);
+        state.add(42, int.class);
+        state.add(true, Boolean.class);
+
+        assertThat(state.find(int.class)).contains(42);
+        assertThat(state.find(Integer.class)).contains(42);
+        assertThat(state.find(boolean.class)).contains(true);
+        assertThat(state.find(long.class)).isEmpty();
+        assertThat(state.lastResult(int.class)).contains(42);
+        assertThat(state.lastResult(boolean.class)).contains(true);
+        assertThat(state.lastResult(double.class)).isEmpty();
+    }
+
+    @Test
     void aWorkflowIsCompletedOnlyWithThatStatus() {
         assertThat(new FixedState("event", List.of()).completed()).isTrue();
         assertThat(DefaultWorkflowState.skipped("event").completed()).isFalse();

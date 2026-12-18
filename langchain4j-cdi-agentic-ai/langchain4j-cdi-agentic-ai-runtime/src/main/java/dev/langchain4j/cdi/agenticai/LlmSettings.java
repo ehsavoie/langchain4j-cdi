@@ -75,6 +75,9 @@ public @interface LlmSettings {
      * <p>A tool is obtained once for the agent and serves all its workflows, on every thread: a tool is to be
      * stateless, or a bean with a normal scope. A {@code @Dependent} tool lives as long as the application.
      *
+     * <p>A tool, a tool provider, a retriever or a guardrail that is declared here and cannot be found or created fails
+     * the queries of the agent, before the model is asked: the agent does not work without it.
+     *
      * @return the tool classes
      */
     Class<?>[] tools() default {};

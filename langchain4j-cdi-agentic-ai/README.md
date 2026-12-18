@@ -1,6 +1,6 @@
 # LangChain4j CDI: Jakarta Agentic AI
 
-An implementation of [Jakarta Agentic AI](https://jakarta.ee/specifications/agentic-ai/1.0/) 1.0.0-M1 on top of LangChain4j CDI: agents are CDI bean classes annotated with `jakarta.ai.agent.Agent`, and their `jakarta.ai.agent.LargeLanguageModel` sends its prompts to a LangChain4j `ChatModel` bean.
+An implementation of [Jakarta Agentic AI](https://jakarta.ee/specifications/agentic-ai/1.0/) 1.0.0 (the development snapshot after 1.0.0-M1) on top of LangChain4j CDI: agents are CDI bean classes annotated with `jakarta.ai.agent.Agent`, and their `jakarta.ai.agent.LargeLanguageModel` sends its prompts to a LangChain4j `ChatModel` bean.
 
 The usage guide is [docs/content/jakarta-agentic-ai.md](../docs/content/jakarta-agentic-ai.md).
 
@@ -15,10 +15,10 @@ The usage guide is [docs/content/jakarta-agentic-ai.md](../docs/content/jakarta-
 
 ## Status
 
-- The 1.0.0-M1 TCK passes on Weld (embedded) and on WildFly 38: 181 tests run, none fails, and the 24 skipped are the checks the TCK makes when no implementation is present.
+- The TCK of the development snapshot `1.0.0-SNAPSHOT` (published 2026-12-15) passes on Weld (embedded) and on WildFly 38: 99 tests run, none fails, none is skipped.
 - The build-compatible extension passes the same TCK on Weld and on WildFly (`-Dtck.implementation=langchain4j-cdi-agentic-ai-build-compatible-ext`), and has integration tests on Quarkus and Helidon (`langchain4j-cdi-integration-tests`). The TCK is not run on Quarkus or Helidon themselves.
-- The M1 TCK ships its own `LargeLanguageModel` stub in every test archive, so it does not exercise the `LargeLanguageModel` of this implementation: the tests of the runtime and of the portable extension do.
-- The specification is a draft. Upstream already renames `@HandleException` to `@OnException` and makes `@Agent` a stereotype; this implementation follows M1.
+- The TCK exercises the `LargeLanguageModel` of this implementation: the runner sets up the model behind it as the TCK guide asks ("Setting up the model"), with `TckChatModel`.
+- The specification is a draft and the snapshot changes until 1.0. Since M1, `@HandleException` is renamed `@OnException`, `@Agent` is a stereotype whose default scope is `@WorkflowScoped`, and an invalid agent is a deployment error.
 
 ## Running the TCK
 
@@ -34,7 +34,9 @@ mvn verify -pl langchain4j-cdi-agentic-ai/langchain4j-cdi-agentic-ai-tck -am \
     -Dtck.implementation=langchain4j-cdi-agentic-ai-build-compatible-ext
 ```
 
-The runner changes nothing of the tests. It has two JUnit extensions that make up for how Arquillian relays them:
+The runner changes nothing of the tests. What it adds:
 
+- `TckChatModel`, added to every test archive by `TckModelArchive`: the model the TCK guide asks for, the default `ChatModel` bean of the `LargeLanguageModel`. It fails on `[tck:fail]`, answers the earlier prompts of the workflow to `[tck:history]`, and the prompt itself otherwise.
 - `EmbeddedContainerLifecycleMethods`: with a container embedded in the JVM of the tests, Arquillian skips the `@BeforeEach` methods and never runs them, and the TCK resets its trace recorder there.
-- `ServerAbortedTests`: a test that the TCK disables inside the server comes back to the JUnit run of the client as an error; it is reported as aborted.
+- On WildFly, `ImplementationLibraries` puts the implementation in `WEB-INF/lib` of every archive, the `@ShouldThrowException` ones included (Arquillian gives those to no archive processor). The API is a module of the server, `jakarta.ai.agent.api`, which the archives depend on with its annotations: `SignatureTests` reads the API from the file system, and WildFly only takes `@Agent` and `@WorkflowScoped` as bean defining annotations from an index it sees.
+- On WildFly, `ServerDeploymentExceptions` takes the place of the `DeploymentExceptionTransformer` of the adapter, which reports a refused deployment with the messages of the server only: it gives back the CDI `DeploymentException`.

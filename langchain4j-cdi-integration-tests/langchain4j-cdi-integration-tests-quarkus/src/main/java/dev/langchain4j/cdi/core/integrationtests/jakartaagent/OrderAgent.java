@@ -3,7 +3,7 @@ package dev.langchain4j.cdi.core.integrationtests.jakartaagent;
 import jakarta.ai.agent.Action;
 import jakarta.ai.agent.Agent;
 import jakarta.ai.agent.Decision;
-import jakarta.ai.agent.HandleException;
+import jakarta.ai.agent.OnException;
 import jakarta.ai.agent.LargeLanguageModel;
 import jakarta.ai.agent.Outcome;
 import jakarta.ai.agent.Trigger;
@@ -57,7 +57,7 @@ public class OrderAgent {
         journal.add("priced " + priced.total() + " " + priced.note());
     }
 
-    @HandleException
+    @OnException
     void negative(IllegalStateException e) {
         journal.add("handled " + e.getMessage());
     }

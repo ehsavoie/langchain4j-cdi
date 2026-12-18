@@ -1,5 +1,6 @@
 package dev.langchain4j.cdi.agenticai;
 
+import java.lang.invoke.MethodType;
 import java.util.List;
 import java.util.Optional;
 
@@ -52,7 +53,7 @@ public interface WorkflowState {
      * Looks up a value by type, the way a parameter of a workflow method is resolved: the triggering event when it is
      * of that type, else the most recently returned value of that type.
      *
-     * @param type the type to look for
+     * @param type the type to look for; a primitive type stands for its wrapper class
      * @param <T> the type to look for
      * @return the value, or empty when the workflow holds none of that type
      */
@@ -62,15 +63,18 @@ public interface WorkflowState {
      * The value of a type most recently returned by a phase. Unlike {@link #find(Class)} it never returns the
      * triggering event: it is what to read to get what the workflow produced.
      *
-     * @param type the type to look for
+     * @param type the type to look for; a primitive type stands for its wrapper class
      * @param <T> the type to look for
      * @return the value, or empty when no phase returned a value of that type
      */
     default <T> Optional<T> lastResult(Class<T> type) {
+        // A value is never of a primitive type: int.class finds what a phase that returns int returned
+        @SuppressWarnings("unchecked")
+        Class<T> boxed = (Class<T>) MethodType.methodType(type).wrap().returnType();
         List<Object> results = results();
         for (int i = results.size() - 1; i >= 0; i--) {
-            if (type.isInstance(results.get(i))) {
-                return Optional.of(type.cast(results.get(i)));
+            if (boxed.isInstance(results.get(i))) {
+                return Optional.of(boxed.cast(results.get(i)));
             }
         }
         return Optional.empty();

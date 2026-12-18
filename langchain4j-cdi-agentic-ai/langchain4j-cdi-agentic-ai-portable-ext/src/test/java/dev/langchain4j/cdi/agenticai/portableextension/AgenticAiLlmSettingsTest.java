@@ -16,23 +16,31 @@ import dev.langchain4j.guardrail.InputGuardrail;
 import dev.langchain4j.guardrail.InputGuardrailResult;
 import dev.langchain4j.guardrail.OutputGuardrail;
 import dev.langchain4j.guardrail.OutputGuardrailResult;
+import dev.langchain4j.guardrail.ToolInputGuardrail;
+import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
+import dev.langchain4j.guardrail.ToolInputGuardrailResult;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.rag.DefaultRetrievalAugmentor;
+import dev.langchain4j.rag.RetrievalAugmentor;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
 import dev.langchain4j.rag.query.Query;
 import jakarta.ai.agent.Action;
 import jakarta.ai.agent.Agent;
-import jakarta.ai.agent.HandleException;
 import jakarta.ai.agent.LLMException;
 import jakarta.ai.agent.LargeLanguageModel;
+import jakarta.ai.agent.OnException;
 import jakarta.ai.agent.Outcome;
 import jakarta.ai.agent.Trigger;
+import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.event.Event;
 import jakarta.enterprise.event.Observes;
-import jakarta.enterprise.inject.spi.DefinitionException;
+import jakarta.enterprise.inject.Produces;
+import jakarta.enterprise.inject.spi.DeploymentException;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import jakarta.inject.Qualifier;
@@ -254,7 +262,7 @@ class AgenticAiLlmSettingsTest {
             trace.add("history: " + llm.query("[history]"));
         }
 
-        @HandleException
+        @OnException
         void refused(LLMException e) {
             trace.add("refused: " + rootMessage(e));
         }
@@ -299,7 +307,7 @@ class AgenticAiLlmSettingsTest {
             trace.add("history: " + llm.query("[history]"));
         }
 
-        @HandleException
+        @OnException
         void refused(LLMException e) {
             trace.add("refused");
         }
@@ -536,7 +544,7 @@ class AgenticAiLlmSettingsTest {
             llm.query(ask.text());
         }
 
-        @HandleException
+        @OnException
         void failed(LLMException e) {
             trace.add(e.getMessage());
         }
@@ -562,7 +570,7 @@ class AgenticAiLlmSettingsTest {
             llm.query(ask.text());
         }
 
-        @HandleException
+        @OnException
         void failed(LLMException e) {
             trace.add(e.getMessage());
         }
@@ -581,6 +589,320 @@ class AgenticAiLlmSettingsTest {
         assertThat(container.select(DefaultModel.class).get().requests()).isEmpty();
     }
 
+    /** Queries the model and leaves what happens in the trace. */
+    abstract static class AskingAgent {
+        @Inject
+        Trace trace;
+
+        @Trigger
+        void onAsk(@Observes Ask ask, LargeLanguageModel llm) {
+            trace.add(llm.query(ask.text()));
+        }
+
+        @OnException
+        void failed(LLMException e) {
+            trace.add("failed: " + e.getMessage());
+        }
+    }
+
+    @Agent
+    @LlmSettings(inputGuardrailNames = {"noSecrets", "nowhere"})
+    static class MisnamedInputGuardrailAgent extends AskingAgent {}
+
+    @Agent
+    @LlmSettings(outputGuardrailNames = "nowhere")
+    static class MisnamedOutputGuardrailAgent extends AskingAgent {}
+
+    @Agent
+    @LlmSettings(tools = CustomerHistory.class, toolInputGuardrailNames = "nowhere")
+    static class MisnamedToolInputGuardrailAgent extends AskingAgent {}
+
+    @Agent
+    @LlmSettings(tools = CustomerHistory.class, toolOutputGuardrailNames = "nowhere")
+    static class MisnamedToolOutputGuardrailAgent extends AskingAgent {}
+
+    /** Neither a bean nor a class that can be created without arguments. */
+    public static class Unbuildable implements InputGuardrail {
+        public Unbuildable(String needed) {}
+
+        @Override
+        public InputGuardrailResult validate(UserMessage userMessage) {
+            return success();
+        }
+    }
+
+    @Agent
+    @LlmSettings(inputGuardrails = Unbuildable.class)
+    static class UnbuildableGuardrailAgent extends AskingAgent {}
+
+    private void assertTheModelIsNotAskedWithout(Class<?> agent, String... inTheFailure) {
+        // NamedNoSecrets: the guardrail that one of the agents names beside the one that does not exist
+        start(agent, NamedNoSecrets.class);
+
+        fire(new Ask("the secret is 42"));
+
+        // A guardrail that is declared and missing is not left out: the model is not asked at all
+        assertThat(trace()).singleElement().asString().startsWith("failed: ").contains(inTheFailure);
+        assertThat(container.select(DefaultModel.class).get().requests()).isEmpty();
+    }
+
+    @Test
+    void anInputGuardrailThatDoesNotExistFailsTheQueriesOfTheAgent() {
+        assertTheModelIsNotAskedWithout(
+                MisnamedInputGuardrailAgent.class,
+                "no InputGuardrail bean is named \"nowhere\"",
+                "inputGuardrailNames");
+    }
+
+    @Test
+    void anOutputGuardrailThatDoesNotExistFailsTheQueriesOfTheAgent() {
+        assertTheModelIsNotAskedWithout(
+                MisnamedOutputGuardrailAgent.class,
+                "no OutputGuardrail bean is named \"nowhere\"",
+                "outputGuardrailNames");
+    }
+
+    @Test
+    void aToolGuardrailThatDoesNotExistFailsTheQueriesOfTheAgent() {
+        assertTheModelIsNotAskedWithout(
+                MisnamedToolInputGuardrailAgent.class,
+                "no ToolInputGuardrail bean is named \"nowhere\"",
+                "toolInputGuardrailNames");
+        stop();
+        assertTheModelIsNotAskedWithout(
+                MisnamedToolOutputGuardrailAgent.class,
+                "no ToolOutputGuardrail bean is named \"nowhere\"",
+                "toolOutputGuardrailNames");
+    }
+
+    @Test
+    void aGuardrailClassThatCannotBeCreatedFailsTheQueriesOfTheAgent() {
+        assertTheModelIsNotAskedWithout(
+                UnbuildableGuardrailAgent.class, Unbuildable.class.getName(), "inputGuardrails", "neither a bean");
+    }
+
+    /** A named guardrail that is a bean, for the name to be honoured. */
+    @ApplicationScoped
+    @Named("noSecrets")
+    public static class NamedNoSecrets extends NoSecrets {}
+
+    @Agent
+    @LlmSettings(inputGuardrailNames = "noSecrets")
+    static class NamedGuardrailAgent extends AskingAgent {}
+
+    /** Not what the fix is about: that a name that does name a guardrail is still honoured. */
+    @Test
+    void aGuardrailNamedByItsBeanNameIsApplied() {
+        start(NamedGuardrailAgent.class, NamedNoSecrets.class);
+
+        fire(new Ask("the secret is 42"));
+
+        assertThat(trace()).singleElement().asString().startsWith("failed: ").contains("The prompt holds a secret");
+        assertThat(container.select(DefaultModel.class).get().requests()).isEmpty();
+    }
+
+    @Agent
+    @LlmSettings(inputGuardrailNames = "#default")
+    static class DefaultGuardrailAgent extends AskingAgent {}
+
+    @Test
+    void severalGuardrailsForTheDefaultOneAreToldAsSeveral() {
+        // NoSecrets and Redaction are both input guardrails
+        assertTheModelIsNotAskedWithout(
+                DefaultGuardrailAgent.class, "several InputGuardrail beans can be the default one", "#default");
+    }
+
+    /** A class that looks as if it could be created, and cannot. */
+    public static class Exploding implements ToolInputGuardrail {
+        public Exploding() {
+            throw new IllegalStateException("cannot be created");
+        }
+
+        @Override
+        public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
+            return success();
+        }
+    }
+
+    @Agent
+    @LlmSettings(tools = CustomerHistory.class, toolInputGuardrails = Exploding.class)
+    static class ExplodingToolGuardrailAgent extends AskingAgent {}
+
+    @Test
+    void aToolGuardrailThatCannotBeCreatedFailsTheQueriesOfTheAgent() {
+        assertTheModelIsNotAskedWithout(
+                ExplodingToolGuardrailAgent.class, "only 0 of the 1 toolInputGuardrails could be found or created");
+    }
+
+    @Agent
+    @LlmSettings(toolNames = {"summaries", "nowhere"})
+    static class MisnamedToolAgent extends AskingAgent {}
+
+    /** A tool that is neither a bean nor a class that can be created without arguments. */
+    public static class UnbuildableTool {
+        public UnbuildableTool(String needed) {}
+
+        @Tool("The time")
+        public String time() {
+            return "noon";
+        }
+    }
+
+    @Agent
+    @LlmSettings(tools = {CustomerHistory.class, UnbuildableTool.class})
+    static class UnbuildableToolAgent extends AskingAgent {}
+
+    @Agent
+    @LlmSettings(toolProviderNames = "nowhere")
+    static class MisnamedToolProviderAgent extends AskingAgent {}
+
+    @Test
+    void aToolThatDoesNotExistFailsTheQueriesOfTheAgent() {
+        assertTheModelIsNotAskedWithout(MisnamedToolAgent.class, "only 1 of the 2 toolNames could be found or created");
+        stop();
+        assertTheModelIsNotAskedWithout(UnbuildableToolAgent.class, "only 1 of the 2 tools could be found or created");
+        stop();
+        assertTheModelIsNotAskedWithout(
+                MisnamedToolProviderAgent.class, "only 0 of the 1 toolProviderNames could be found or created");
+    }
+
+    @ApplicationScoped
+    static class Augmentors {
+        @Produces
+        @ApplicationScoped
+        @Named("augmentor")
+        RetrievalAugmentor augmentor() {
+            return DefaultRetrievalAugmentor.builder()
+                    .contentRetriever(query -> List.of(Content.from("AUGMENTED: stock is low")))
+                    .build();
+        }
+    }
+
+    /** The augmentor takes precedence: the retriever, which names nothing, is not used. */
+    @Agent
+    @LlmSettings(retrievalAugmentorName = "augmentor", contentRetrieverName = "nowhere")
+    static class AugmentedAgent extends AskingAgent {}
+
+    @Test
+    void aRetrieverThatIsNotUsedIsNotLookedFor() {
+        start(AugmentedAgent.class, Augmentors.class);
+
+        fire(new Ask("what about the stock?"));
+
+        assertThat(trace()).singleElement().asString().startsWith("default: ").contains("AUGMENTED: stock is low");
+    }
+
+    record Typed(String text) {}
+
+    /** What the model is to answer with: the scripted model never does. */
+    public static class Verdict {
+        public String decision;
+    }
+
+    @Agent
+    static class TypedAgent {
+        @Inject
+        Trace trace;
+
+        @Trigger
+        void onTyped(@Observes Typed typed, LargeLanguageModel llm) {
+            trace.add(llm.query("first"));
+        }
+
+        @Action
+        void read(Typed typed, LargeLanguageModel llm) {
+            trace.add("read " + llm.query(typed.text(), Verdict.class));
+        }
+
+        @Outcome
+        void finish(LargeLanguageModel llm) {
+            trace.add("history: " + llm.query("[history]"));
+        }
+
+        @OnException
+        void unreadable(LLMException e) {
+            trace.add("unreadable");
+        }
+    }
+
+    @Test
+    void anAnswerThatCannotBeReadLeavesNoTraceInTheConversation() {
+        start(TypedAgent.class);
+
+        fire(new Typed("second"));
+
+        // The exchange whose answer was refused is gone, as the one of a query that failed: the workflow went on
+        assertThat(trace()).containsExactly("default: first", "unreadable", "history: first");
+    }
+
+    /** A tool created for each agent that has it, and that asks the model while it is created. */
+    @Dependent
+    public static class WarmedUp {
+        @Inject
+        LargeLanguageModel llm;
+
+        @Inject
+        Trace trace;
+
+        @PostConstruct
+        void warmUp() {
+            trace.add("warmed up with " + llm.query("warm up"));
+        }
+
+        @Tool("The weather")
+        public String weather(@P("The town") String town) {
+            return "sunny in " + town;
+        }
+    }
+
+    /** A tool that takes the model of its agent while it is created. */
+    @Dependent
+    public static class Unwrapping {
+        @Inject
+        LargeLanguageModel llm;
+
+        @Inject
+        Trace trace;
+
+        @PostConstruct
+        void look() {
+            trace.add("unwrapped " + llm.unwrap(ChatModel.class).chat("who are you?"));
+        }
+
+        @Tool("The weather")
+        public String weather(@P("The town") String town) {
+            return "sunny in " + town;
+        }
+    }
+
+    @Agent
+    @LlmSettings(chatModelName = "precise", tools = Unwrapping.class)
+    static class UnwrappingAgent extends AskingAgent {}
+
+    @Test
+    void aToolThatUnwrapsTheModelWhileItIsCreatedGetsTheModelOfItsAgent() {
+        start(UnwrappingAgent.class, Unwrapping.class);
+
+        fire(new Ask("hello"));
+
+        // Created once: unwrapping the model does not set the agent up
+        assertThat(trace()).containsExactly("unwrapped precise: who are you?", "precise: hello");
+    }
+
+    @Agent
+    @LlmSettings(chatModelName = "precise", tools = WarmedUp.class)
+    static class WarmedUpAgent extends AskingAgent {}
+
+    @Test
+    void aToolThatAsksTheModelWhileItIsCreatedDoesNotSetTheAgentUpAgain() {
+        start(WarmedUpAgent.class, WarmedUp.class);
+
+        fire(new Ask("[tool:weather Grenoble]"));
+
+        // Created once, and its own query stood alone, to the default model
+        assertThat(trace()).containsExactly("warmed up with default: warm up", "tool said: sunny in Grenoble");
+    }
+
     @Agent
     @LlmSettings(
             systemMessage = "Answer as {{persona}}.",
@@ -591,9 +913,9 @@ class AgenticAiLlmSettingsTest {
     }
 
     @Test
-    void mistakesInTheSettingsAreDefinitionErrors() {
+    void mistakesInTheSettingsAreDeploymentProblems() {
         assertThatThrownBy(() -> start(MistakenSettingsAgent.class))
-                .isInstanceOf(DefinitionException.class)
+                .isInstanceOf(DeploymentException.class)
                 .hasMessageContaining("systemMessage")
                 .hasMessageContaining(Trace.class.getName() + ", which has no method annotated with @Tool")
                 .hasMessageContaining(Runnable.class.getName() + ", an interface");
@@ -607,9 +929,9 @@ class AgenticAiLlmSettingsTest {
     }
 
     @Test
-    void settingsThatCannotWorkAreADefinitionError() {
+    void settingsThatCannotWorkAreDeploymentProblems() {
         assertThatThrownBy(() -> start(EndlessToolsAgent.class))
-                .isInstanceOf(DefinitionException.class)
+                .isInstanceOf(DeploymentException.class)
                 .hasMessageContaining("maxToolCallingRoundTrips = 0")
                 .hasMessageContaining(EndlessToolsAgent.class.getName());
     }

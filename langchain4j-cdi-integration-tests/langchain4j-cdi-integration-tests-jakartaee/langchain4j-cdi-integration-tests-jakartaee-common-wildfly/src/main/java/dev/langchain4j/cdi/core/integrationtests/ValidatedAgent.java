@@ -3,7 +3,7 @@ package dev.langchain4j.cdi.core.integrationtests;
 import dev.langchain4j.cdi.integrationtests.agentsuite.AgentJournal;
 import jakarta.ai.agent.Action;
 import jakarta.ai.agent.Agent;
-import jakarta.ai.agent.HandleException;
+import jakarta.ai.agent.OnException;
 import jakarta.ai.agent.Trigger;
 import jakarta.ai.agent.WorkflowScoped;
 import jakarta.enterprise.event.Observes;
@@ -44,7 +44,7 @@ public class ValidatedAgent {
         journal.add(request.id(), "action");
     }
 
-    @HandleException
+    @OnException
     void invalid(ConstraintViolationException failure, Request request) {
         // A server may validate the methods of its beans too: say who refused, the workflow engine comes first
         boolean engine = FailureOrigin.refusedByTheEngine(failure);

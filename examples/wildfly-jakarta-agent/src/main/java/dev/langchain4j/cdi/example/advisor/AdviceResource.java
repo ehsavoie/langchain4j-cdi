@@ -39,7 +39,7 @@ public class AdviceResource {
             // The workflow runs on this thread, and is over when fire returns
             inquiries.fire(inquiry);
         } catch (ObserverException e) {
-            // A phase failed and no @HandleException method of the agent took the exception
+            // A phase failed and no @OnException method of the agent took the exception
             if (e.getCause() instanceof LLMException) {
                 return Response.status(Response.Status.SERVICE_UNAVAILABLE)
                         .entity("The model cannot be reached. Is Ollama running? "

@@ -11,11 +11,7 @@
             <property name="allowConnectingToRunningServer">false</property>
             <property name="managementAddress">127.0.0.1</property>
             <property name="managementPort">9990</property>
-            <!--
-                The tests run inside the server, and the TCK reads there whether an implementation is present: the
-                system properties of the JVM that launches the tests do not reach it.
-            -->
-            <property name="javaVmArguments">-Xms64m -Xmx768m -XX:MaxMetaspaceSize=384m -Djava.net.preferIPv4Stack=true -Djakarta.ai.agent.tck.implementation.present=true</property>
+            <property name="javaVmArguments">-Xms64m -Xmx768m -XX:MaxMetaspaceSize=384m -Djava.net.preferIPv4Stack=true</property>
         </configuration>
     </container>
 </arquillian>

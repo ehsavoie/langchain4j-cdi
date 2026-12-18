@@ -10,6 +10,6 @@ public enum Phase {
     ACTION,
     /** The method annotated with {@code @Outcome}: runs last, when the workflow was not stopped. */
     OUTCOME,
-    /** A method annotated with {@code @HandleException}: handles an exception thrown by another phase. */
+    /** A method annotated with {@code @OnException}: handles an exception thrown by another phase. */
     EXCEPTION_HANDLER
 }

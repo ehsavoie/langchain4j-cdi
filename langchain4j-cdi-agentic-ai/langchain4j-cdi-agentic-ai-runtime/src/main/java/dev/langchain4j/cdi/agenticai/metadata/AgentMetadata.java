@@ -10,8 +10,8 @@ import java.util.Objects;
  * What the workflow engine and the CDI extensions need to know about a class annotated with
  * {@code jakarta.ai.agent.Agent}. Built by {@link AgentMetadataReader}.
  *
- * <p>When {@link #errors()} is not empty the agent is invalid: the extensions report each error as a definition error,
- * and the other components are not to be relied on ({@link #trigger()} may be {@code null}).
+ * <p>When {@link #errors()} is not empty the agent is invalid: the extensions report each error as a deployment
+ * problem, and the other components are not to be relied on ({@link #trigger()} may be {@code null}).
  *
  * @param agentClass the agent class
  * @param name the name of the agent: {@code @Agent.name()}, or the simple class name with its first letter in lower
@@ -21,7 +21,7 @@ import java.util.Objects;
  * @param trigger the trigger method
  * @param steps the {@code @Decision} and {@code @Action} methods, in the order the workflow runs them
  * @param outcome the {@code @Outcome} method, or {@code null} when the agent has none
- * @param exceptionHandlers the {@code @HandleException} methods, in no particular order
+ * @param exceptionHandlers the {@code @OnException} methods, in no particular order
  * @param errors what makes the agent invalid, one message per problem; empty for a valid agent
  */
 public record AgentMetadata(

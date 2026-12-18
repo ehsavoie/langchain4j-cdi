@@ -3,9 +3,9 @@ package dev.langchain4j.cdi.integrationtests.agentsuite;
 import dev.langchain4j.cdi.agenticai.LlmSettings;
 import jakarta.ai.agent.Action;
 import jakarta.ai.agent.Agent;
-import jakarta.ai.agent.HandleException;
 import jakarta.ai.agent.LLMException;
 import jakarta.ai.agent.LargeLanguageModel;
+import jakarta.ai.agent.OnException;
 import jakarta.ai.agent.Trigger;
 import jakarta.ai.agent.WorkflowScoped;
 import jakarta.enterprise.event.Observes;
@@ -39,7 +39,7 @@ public class GuardedAgent {
         journal.add(request.id(), model.query("say {}", request.text()));
     }
 
-    @HandleException
+    @OnException
     void refused(LLMException failure, Request request) {
         journal.add(request.id(), "refused");
     }

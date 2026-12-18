@@ -1,10 +1,11 @@
 package dev.langchain4j.cdi.agenticai.tck;
 
-import ee.jakarta.tck.ai.agent.framework.junit.anno.Deployed;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.List;
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.arquillian.container.test.api.ShouldThrowException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.AfterTestExecutionCallback;
@@ -45,8 +46,7 @@ public class EmbeddedContainerLifecycleMethods implements BeforeTestExecutionCal
             ExtensionContext context, Class<? extends Annotation> lifecycle, HierarchyTraversalMode order)
             throws Exception {
         Class<?> testClass = context.getRequiredTestClass();
-        if (!EMBEDDED.equals(System.getProperty(CONTAINER_PROPERTY))
-                || !AnnotationSupport.isAnnotated(testClass, Deployed.class)) {
+        if (!EMBEDDED.equals(System.getProperty(CONTAINER_PROPERTY)) || !hasTestableDeployment(testClass)) {
             return;
         }
         List<Method> methods = AnnotationSupport.findAnnotatedMethods(testClass, lifecycle, order);
@@ -61,5 +61,16 @@ public class EmbeddedContainerLifecycleMethods implements BeforeTestExecutionCal
                 throw e;
             }
         }
+    }
+
+    /**
+     * A test class whose deployment is testable: its tests run against the deployed archive. A deployment that is to
+     * fail ({@code @ShouldThrowException}) runs its tests as a client, where Arquillian invokes the lifecycle methods.
+     */
+    private static boolean hasTestableDeployment(Class<?> testClass) {
+        return AnnotationSupport.findAnnotatedMethods(testClass, Deployment.class, HierarchyTraversalMode.TOP_DOWN)
+                .stream()
+                .anyMatch(method -> method.getAnnotation(Deployment.class).testable()
+                        && !method.isAnnotationPresent(ShouldThrowException.class));
     }
 }

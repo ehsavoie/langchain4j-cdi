@@ -2,7 +2,7 @@ package dev.langchain4j.cdi.integrationtests.agentsuite;
 
 import jakarta.ai.agent.Action;
 import jakarta.ai.agent.Agent;
-import jakarta.ai.agent.HandleException;
+import jakarta.ai.agent.OnException;
 import jakarta.ai.agent.Trigger;
 import jakarta.ai.agent.WorkflowScoped;
 import jakarta.enterprise.event.Observes;
@@ -52,12 +52,12 @@ public class FailingAgent {
         journal.add(request.id(), "after");
     }
 
-    @HandleException
+    @OnException
     void io(IOException failure, Request request) {
         journal.add(request.id(), "io handler " + failure.getMessage());
     }
 
-    @HandleException
+    @OnException
     void missing(FileNotFoundException failure, Request request) {
         journal.add(request.id(), "missing handler " + failure.getMessage());
     }

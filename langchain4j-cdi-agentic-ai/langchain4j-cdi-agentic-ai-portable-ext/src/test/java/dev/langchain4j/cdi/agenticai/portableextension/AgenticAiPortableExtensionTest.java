@@ -7,8 +7,8 @@ import dev.langchain4j.cdi.agenticai.llm.LangChain4jLargeLanguageModel;
 import jakarta.ai.agent.Action;
 import jakarta.ai.agent.Agent;
 import jakarta.ai.agent.Decision;
-import jakarta.ai.agent.HandleException;
 import jakarta.ai.agent.LargeLanguageModel;
+import jakarta.ai.agent.OnException;
 import jakarta.ai.agent.Outcome;
 import jakarta.ai.agent.Trigger;
 import jakarta.ai.agent.WorkflowScoped;
@@ -324,7 +324,7 @@ class AgenticAiPortableExtensionTest {
     void aTriggerWithABeanParameterNeedsObservesOnItsEvent() {
         // Which parameter is a bean is not guessed: a bean that an extension adds is not known when agents are read
         assertThatThrownBy(() -> start(UnmarkedEventAgent.class, Labels.class))
-                .isInstanceOf(DefinitionException.class)
+                .isInstanceOf(DeploymentException.class)
                 .hasMessageContaining("several parameters that can be the event")
                 .hasMessageContaining("@Observes");
     }
@@ -336,9 +336,9 @@ class AgenticAiPortableExtensionTest {
     }
 
     @Test
-    void aTriggerWithSeveralParametersThatAreNotBeansIsADefinitionError() {
+    void aTriggerWithSeveralParametersThatAreNotBeansIsADeploymentProblem() {
         assertThatThrownBy(() -> start(TwoEventsAgent.class))
-                .isInstanceOf(DefinitionException.class)
+                .isInstanceOf(DeploymentException.class)
                 .hasMessageContaining("onParcel(Parcel, Order)")
                 .hasMessageContaining("@Observes");
     }
@@ -450,7 +450,7 @@ class AgenticAiPortableExtensionTest {
             trace.add("outcome");
         }
 
-        @HandleException
+        @OnException
         void onDomain(DomainException e) {
             trace.add("handler:" + e.getMessage());
             if (e.getMessage().equals("fatal")) {
@@ -582,9 +582,9 @@ class AgenticAiPortableExtensionTest {
     }
 
     @Test
-    void anAgentWithoutTriggerIsADefinitionError() {
+    void anAgentWithoutTriggerIsADeploymentProblem() {
         assertThatThrownBy(() -> start(NoTriggerAgent.class))
-                .isInstanceOf(DefinitionException.class)
+                .isInstanceOf(DeploymentException.class)
                 .hasMessageContaining("Jakarta Agentic AI")
                 .hasMessageContaining("NoTriggerAgent")
                 .hasMessageContaining("no @Trigger");
@@ -593,10 +593,10 @@ class AgenticAiPortableExtensionTest {
     @Test
     void whatMakesAnAgentInvalidIsReportedWhenTheApplicationStarts() {
         assertThatThrownBy(() -> start(MixedOrderAgent.class))
-                .isInstanceOf(DefinitionException.class)
+                .isInstanceOf(DeploymentException.class)
                 .hasMessageContaining("MixedOrderAgent");
         assertThatThrownBy(() -> start(DependentAgent.class))
-                .isInstanceOf(DefinitionException.class)
+                .isInstanceOf(DeploymentException.class)
                 .hasMessageContaining("@Dependent");
     }
 
@@ -751,13 +751,12 @@ class AgenticAiPortableExtensionTest {
     }
 
     @Test
-    void theDefaultScopeOfAStereotypeIsKept() {
-        BeanManager beanManager = start(StereotypedAgent.class).getBeanManager();
-
-        assertThat(beanManager
-                        .resolve(beanManager.getBeans(StereotypedAgent.class))
-                        .getScope())
-                .isEqualTo(ApplicationScoped.class);
+    void aStereotypeWithAnotherScopeThanAgentNeedsTheScopeOnTheAgent() {
+        // @Agent is a stereotype whose default scope is @WorkflowScoped: with another default scope there is none, and
+        // the container refuses the bean
+        assertThatThrownBy(() -> start(StereotypedAgent.class))
+                .isInstanceOf(DefinitionException.class)
+                .hasMessageContaining("StereotypedAgent");
     }
 
     // ------------------------------------------------------------------ the LargeLanguageModel bean

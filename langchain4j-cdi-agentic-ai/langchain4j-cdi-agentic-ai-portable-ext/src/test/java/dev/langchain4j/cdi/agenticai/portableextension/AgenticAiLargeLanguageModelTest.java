@@ -12,9 +12,9 @@ import dev.langchain4j.model.chat.response.ChatResponse;
 import jakarta.ai.agent.Action;
 import jakarta.ai.agent.Agent;
 import jakarta.ai.agent.Decision;
-import jakarta.ai.agent.HandleException;
 import jakarta.ai.agent.LLMException;
 import jakarta.ai.agent.LargeLanguageModel;
+import jakarta.ai.agent.OnException;
 import jakarta.ai.agent.Outcome;
 import jakarta.ai.agent.Trigger;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -151,7 +151,7 @@ class AgenticAiLargeLanguageModelTest {
             llm.query(outage.text());
         }
 
-        @HandleException
+        @OnException
         void onModelFailure(LLMException e, Outage outage) {
             if (outage.text().contains("unhandled")) {
                 throw e;

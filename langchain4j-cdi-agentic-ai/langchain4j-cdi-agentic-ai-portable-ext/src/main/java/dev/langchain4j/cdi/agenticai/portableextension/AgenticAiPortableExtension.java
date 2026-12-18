@@ -68,7 +68,7 @@ import java.util.logging.Logger;
  *       {@code @Trigger} method lose their {@code @Observes} annotation, and an observer registered here starts the
  *       workflow instead. This is what lets a {@code @WorkflowScoped} agent be triggered, its scope not being active
  *       when the event is fired, and what gives the workflow its decisions, outcome and exception handlers;
- *   <li>reports what makes the agent invalid as definition errors, once the container knows which agents are enabled
+ *   <li>reports what makes the agent invalid as deployment problems, once the container knows which agents are enabled
  *       beans and what their scope is.
  * </ul>
  *
@@ -76,10 +76,10 @@ import java.util.logging.Logger;
  * has none. A model that another extension registers is not known when that decision is taken: to use such a model, or
  * any other in place of ours, make it an alternative with a priority.
  *
- * <p>In 1.0.0-M1 {@code @Agent} is not a bean defining annotation: in a bean archive with the discovery mode
- * {@code annotated}, an agent needs a scope ({@code @WorkflowScoped} or {@code @ApplicationScoped}) to be discovered.
+ * <p>{@code @Agent} is a stereotype whose default scope is {@code @WorkflowScoped}, so a bean defining annotation where
+ * the container knows it as one: an agent without scope of its own is {@code @WorkflowScoped} by the stereotype.
  *
- * <p>An agent is a managed bean: an agent that is a session bean is a definition error.
+ * <p>An agent is a managed bean: an agent that is a session bean is a deployment problem.
  *
  * <p>The supported packaging is the one where this extension sees the beans of the agents: its jars in the
  * {@code WEB-INF/lib} of the web application that has the agents, or on the class path of the application. In the
@@ -114,6 +114,12 @@ public class AgenticAiPortableExtension implements Extension {
     private final List<Bean<?>> announcedBeans = new ArrayList<>();
 
     private WorkflowEngine engine;
+
+    /**
+     * What makes agents invalid, found while the beans are discovered. The specification calls them deployment errors,
+     * which {@code AfterBeanDiscovery} cannot report: they are reported in {@code AfterDeploymentValidation}.
+     */
+    private final List<String> agentProblems = new ArrayList<>();
 
     <T> void processAgent(
             @Observes @WithAnnotations(Agent.class) ProcessAnnotatedType<T> event, BeanManager beanManager) {
@@ -182,9 +188,9 @@ public class AgenticAiPortableExtension implements Extension {
         if (event instanceof ProcessSessionBean) {
             // The phases are invoked reflectively on the instance of the bean, which a session bean does not give, and
             // the EJB container wraps what a business method throws before a handler of the agent could see it
-            event.addDefinitionError(new DefinitionException("Jakarta Agentic AI: agent " + beanClass.getName()
+            agentProblems.add("agent " + beanClass.getName()
                     + " is a session bean, which this implementation does not support. Make it a managed bean, and"
-                    + " inject the session beans it needs"));
+                    + " inject the session beans it needs");
             return;
         }
         agentBeans.put(beanClass, event.getBean());
@@ -209,10 +215,13 @@ public class AgenticAiPortableExtension implements Extension {
         engine = new WorkflowEngine(beanManager);
         agentBeans.forEach((agentClass, bean) -> {
             AgentMetadata metadata = AgentMetadataReader.read(agentClass, containerView(bean));
-            metadata.errors().forEach(error -> definitionError(event, error));
-            LangChain4jLargeLanguageModel.settingsProblems(agentClass).forEach(error -> definitionError(event, error));
+            agentProblems.addAll(metadata.errors());
+            agentProblems.addAll(LangChain4jLargeLanguageModel.settingsProblems(agentClass));
             if (namedHere.contains(agentClass)) {
-                nameClash(metadata.name(), beanManager).ifPresent(error -> definitionError(event, error));
+                // Reported now, before the container finds the ambiguous name itself and says less
+                nameClash(metadata.name(), beanManager)
+                        .ifPresent(error ->
+                                event.addDefinitionError(new DefinitionException("Jakarta Agentic AI: " + error)));
             }
             if (metadata.isValid()) {
                 agents.add(metadata);
@@ -248,11 +257,14 @@ public class AgenticAiPortableExtension implements Extension {
     }
 
     /**
-     * Refuses an application that also has the build-compatible extension of this implementation at work, and reports
-     * the parameters of the workflow methods that no bean can be given to. Only now are all the beans of the
-     * application known, those that other extensions register included.
+     * Reports the invalid agents, refuses an application that also has the build-compatible extension of this
+     * implementation at work, and reports the parameters of the workflow methods that no bean can be given to. Only now
+     * are all the beans of the application known, those that other extensions register included.
      */
     void afterDeploymentValidation(@Observes AfterDeploymentValidation event, BeanManager beanManager) {
+        agentProblems.forEach(
+                problem -> event.addDeploymentProblem(new DeploymentException("Jakarta Agentic AI: " + problem)));
+        agentProblems.clear();
         if (!beanManager.getBeans(WorkflowEngine.AGENT_RUNNER_BEAN_NAME).isEmpty()) {
             // Every trigger would have two observers, and the application two engines
             event.addDeploymentProblem(new DeploymentException("Jakarta Agentic AI: the application has both"
@@ -415,10 +427,6 @@ public class AgenticAiPortableExtension implements Extension {
                     + ". Give the agent another name with @Agent(name = ...), or a bean name of its own with"
                     + " @Named");
         }
-    }
-
-    private static void definitionError(AfterBeanDiscovery event, String error) {
-        event.addDefinitionError(new DefinitionException("Jakarta Agentic AI: " + error));
     }
 
     /**

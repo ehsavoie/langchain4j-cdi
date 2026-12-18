@@ -7,6 +7,10 @@ import dev.langchain4j.cdi.aiservice.CdiLookupHelper;
 import dev.langchain4j.cdi.aiservice.CommonAIServiceCreator;
 import dev.langchain4j.cdi.core.config.spi.LLMConfigProvider;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.guardrail.InputGuardrail;
+import dev.langchain4j.guardrail.OutputGuardrail;
+import dev.langchain4j.guardrail.ToolInputGuardrail;
+import dev.langchain4j.guardrail.ToolOutputGuardrail;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
@@ -27,12 +31,14 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -136,24 +142,24 @@ public final class LangChain4jLargeLanguageModel implements LargeLanguageModel, 
 
     @Override
     public String query(String prompt) {
-        return ask(PromptRenderer.render(prompt, null, null));
+        return ask(PromptRenderer.render(prompt, null, null), Function.identity());
     }
 
     @Override
     public String query(String prompt, Object... parameters) {
-        return ask(render(prompt, parameters));
+        return ask(render(prompt, parameters), Function.identity());
     }
 
     @Override
     public <T> T query(String prompt, Class<T> resultType) {
         requireResultType(resultType);
-        return convert(ask(PromptRenderer.render(prompt, null, null)), resultType);
+        return ask(PromptRenderer.render(prompt, null, null), answer -> convert(answer, resultType));
     }
 
     @Override
     public <T> T query(String prompt, Class<T> resultType, Object... parameters) {
         requireResultType(resultType);
-        return convert(ask(render(prompt, parameters)), resultType);
+        return ask(render(prompt, parameters), answer -> convert(answer, resultType));
     }
 
     /**
@@ -171,7 +177,7 @@ public final class LangChain4jLargeLanguageModel implements LargeLanguageModel, 
             return implClass.cast(this);
         }
         ChatModel model = implClass.isAssignableFrom(ChatModel.class) || ChatModel.class.isAssignableFrom(implClass)
-                ? currentServices().model()
+                ? currentModel()
                 : null;
         if (implClass.isInstance(model)) {
             return implClass.cast(model);
@@ -260,7 +266,13 @@ public final class LangChain4jLargeLanguageModel implements LargeLanguageModel, 
         return PromptRenderer.render(prompt, parameters, structured ? jsonb() : null);
     }
 
-    private String ask(String prompt) {
+    /**
+     * Sends a prompt and reads the answer. An answer that cannot be read is a query that failed: its exchange leaves
+     * the conversation like the one of a query the model did not answer.
+     *
+     * @param read makes the result of the answer of the model
+     */
+    private <T> T ask(String prompt, Function<String, T> read) {
         if (prompt.isBlank()) {
             throw new IllegalArgumentException(
                     "The prompt is blank once its parameters are in place: there is nothing to send to the model");
@@ -271,33 +283,43 @@ public final class LangChain4jLargeLanguageModel implements LargeLanguageModel, 
             // Outside a workflow, or asked by a tool while the model waits for it: the query stands alone
             SingleQuery single = services().single();
             try {
-                return single.chat(prompt);
+                return read.apply(single.chat(prompt));
             } catch (RuntimeException e) {
                 throw failed(e);
             }
         }
-        Services current = currentServices();
-        ChatMemory conversation = conversations.chatMemory(memory).orElse(null);
-        List<ChatMessage> before = conversation == null ? List.of() : List.copyOf(conversation.messages());
         if (inProgress == null) {
             inProgress = new HashSet<>();
             queryInProgress.set(inProgress);
         }
+        // Before the services of the agent are set up: a tool may ask the model while it is created, and that query
+        // stands alone too instead of setting the same services up again
         inProgress.add(runId);
         try {
-            return current.conversation().chat(runId, prompt);
-        } catch (RuntimeException e) {
-            if (conversation != null) {
-                // The prompt that got no answer is not part of the conversation: the workflow may well go on
-                conversation.clear();
-                before.forEach(conversation::add);
-            }
-            throw failed(e);
+            return converse(runId, prompt, read);
         } finally {
             inProgress.remove(runId);
             if (inProgress.isEmpty()) {
                 queryInProgress.remove();
             }
+        }
+    }
+
+    private <T> T converse(Object runId, String prompt, Function<String, T> read) {
+        Services current = currentServices();
+        ChatMemory conversation = conversations.chatMemory(memory).orElse(null);
+        List<ChatMessage> before = conversation == null ? List.of() : List.copyOf(conversation.messages());
+        try {
+            return read.apply(current.conversation().chat(runId, prompt));
+        } catch (RuntimeException e) {
+            if (conversation != null) {
+                // The prompt that got no answer, or none that could be read, is not part of the conversation: the
+                // workflow may well go on
+                conversation.clear();
+                before.forEach(conversation::add);
+            }
+            throw failed(e);
+        } finally {
             // The workflow run holds the conversation: the AI service is not to keep it after the run
             current.conversation().evictChatMemory(runId);
         }
@@ -425,6 +447,30 @@ public final class LangChain4jLargeLanguageModel implements LargeLanguageModel, 
         return current;
     }
 
+    /**
+     * The model of the agent that asks, without setting its services up: what {@code unwrap} gives. A tool that unwraps
+     * the model while it is created, as the services of its agent are set up, does not set them up again.
+     */
+    private ChatModel currentModel() {
+        Class<?> agentClass = conversations.agentClass().orElse(null);
+        LlmSettings settings = agentClass == null ? null : agentClass.getAnnotation(LlmSettings.class);
+        if (settings == null) {
+            return services().model();
+        }
+        Services current = agentServices.get(agentClass);
+        if (current != null) {
+            return current.model();
+        }
+        requireOpen();
+        return agentModel(agentClass, settings);
+    }
+
+    private ChatModel agentModel(Class<?> agentClass, LlmSettings settings) {
+        return CdiLookupHelper.hasText(settings.chatModelName())
+                ? chatModel(settings.chatModelName(), "@LlmSettings of " + agentClass.getName())
+                : services().model();
+    }
+
     /** @return the services of the agents without settings, and of the queries that stand alone */
     private Services services() {
         Services current = services;
@@ -462,9 +508,7 @@ public final class LangChain4jLargeLanguageModel implements LargeLanguageModel, 
     private Services agentServices(Class<?> agentClass, LlmSettings settings) {
         requireOpen();
         String owner = agentClass.getSimpleName();
-        ChatModel model = CdiLookupHelper.hasText(settings.chatModelName())
-                ? chatModel(settings.chatModelName(), "@LlmSettings of " + agentClass.getName())
-                : services().model();
+        ChatModel model = agentModel(agentClass, settings);
         try {
             AiServices<Conversation> builder = AiServices.builder(Conversation.class)
                     .chatModel(model)
@@ -476,9 +520,55 @@ public final class LangChain4jLargeLanguageModel implements LargeLanguageModel, 
             if (CdiLookupHelper.hasText(systemMessage)) {
                 builder.systemMessage(systemMessage);
             }
+            requireGuardrails(
+                    InputGuardrail.class, settings.inputGuardrails(), settings.inputGuardrailNames(), "inputGuardrail");
+            requireGuardrails(
+                    OutputGuardrail.class,
+                    settings.outputGuardrails(),
+                    settings.outputGuardrailNames(),
+                    "outputGuardrail");
+            requireGuardrails(
+                    ToolInputGuardrail.class,
+                    settings.toolInputGuardrails(),
+                    settings.toolInputGuardrailNames(),
+                    "toolInputGuardrail");
+            requireGuardrails(
+                    ToolOutputGuardrail.class,
+                    settings.toolOutputGuardrails(),
+                    settings.toolOutputGuardrailNames(),
+                    "toolOutputGuardrail");
+            // The augmentor takes precedence: a retriever that is named with it is not used, and not looked for
+            if (CdiLookupHelper.hasText(CdiLookupHelper.resolveExpression(settings.retrievalAugmentorName()))) {
+                requireBean(RetrievalAugmentor.class, settings.retrievalAugmentorName(), "retrievalAugmentorName");
+            } else {
+                requireBean(ContentRetriever.class, settings.contentRetrieverName(), "contentRetrieverName");
+            }
+            // Before the tools: what the agent cannot work without is checked before anything is created for it
+            List<InputGuardrail> inputGuardrails = CdiLookupHelper.resolveInputGuardrails(
+                    lookup, settings.inputGuardrails(), settings.inputGuardrailNames(), owner);
+            requireAll(
+                    inputGuardrails.size(),
+                    declared(settings.inputGuardrails(), settings.inputGuardrailNames()),
+                    "inputGuardrails");
+            if (!inputGuardrails.isEmpty()) {
+                builder.inputGuardrails(inputGuardrails);
+            }
+            List<OutputGuardrail> outputGuardrails = CdiLookupHelper.resolveOutputGuardrails(
+                    lookup, settings.outputGuardrails(), settings.outputGuardrailNames(), owner);
+            requireAll(
+                    outputGuardrails.size(),
+                    declared(settings.outputGuardrails(), settings.outputGuardrailNames()),
+                    "outputGuardrails");
+            if (!outputGuardrails.isEmpty()) {
+                builder.outputGuardrails(outputGuardrails);
+            }
+            // A tool that is declared and missing is not left out either: the model would answer without it
             List<Object> tools = new ArrayList<>(CdiLookupHelper.resolveToolInstances(settings.tools(), lookup));
-            tools.addAll(CdiLookupHelper.resolveToolsByName(settings.toolNames(), lookup));
-            AiServiceSettings.builder(lookup, owner)
+            requireAll(tools.size(), settings.tools().length, "tools");
+            List<Object> namedTools = CdiLookupHelper.resolveToolsByName(settings.toolNames(), lookup);
+            requireAll(namedTools.size(), named(settings.toolNames()), "toolNames");
+            tools.addAll(namedTools);
+            AiServiceSettings resolved = AiServiceSettings.builder(lookup, owner)
                     .toolProviderNames(settings.toolProviderNames())
                     .tools(tools)
                     .toolArgumentsErrorHandlerName(settings.toolArgumentsErrorHandlerName())
@@ -497,20 +587,19 @@ public final class LangChain4jLargeLanguageModel implements LargeLanguageModel, 
                     .maxToolCallingRoundTrips(settings.maxToolCallingRoundTrips())
                     .executeToolsConcurrently(settings.executeToolsConcurrently())
                     .toolExecutorName(settings.toolExecutorName())
-                    .resolve()
-                    .applyTo(builder);
-            requireBean(ContentRetriever.class, settings.contentRetrieverName(), "contentRetrieverName");
-            requireBean(RetrievalAugmentor.class, settings.retrievalAugmentorName(), "retrievalAugmentorName");
+                    .resolve();
+            requireAll(resolved.toolProviders().size(), named(settings.toolProviderNames()), "toolProviderNames");
+            requireAll(
+                    resolved.toolInputGuardrails().size(),
+                    declared(settings.toolInputGuardrails(), settings.toolInputGuardrailNames()),
+                    "toolInputGuardrails");
+            requireAll(
+                    resolved.toolOutputGuardrails().size(),
+                    declared(settings.toolOutputGuardrails(), settings.toolOutputGuardrailNames()),
+                    "toolOutputGuardrails");
+            resolved.applyTo(builder);
             CommonAIServiceCreator.applyRetrieval(
                     builder, lookup, settings.contentRetrieverName(), settings.retrievalAugmentorName());
-            CommonAIServiceCreator.applyGuardrails(
-                    builder,
-                    lookup,
-                    settings.inputGuardrails(),
-                    settings.inputGuardrailNames(),
-                    settings.outputGuardrails(),
-                    settings.outputGuardrailNames(),
-                    owner);
             CommonAIServiceCreator.registerNamedListeners(builder, lookup, settings.listenerNames(), owner);
             return new Services(model, builder.build(), null);
         } catch (RuntimeException e) {
@@ -521,15 +610,89 @@ public final class LangChain4jLargeLanguageModel implements LargeLanguageModel, 
         }
     }
 
+    /**
+     * A guardrail that is declared and missing is not left out with a warning: the model would be asked without it. As
+     * where the guardrails are resolved, the classes are used when there are classes and names; a class is a bean, or
+     * is created with its constructor without parameters. This tells what is missing by its name, before anything is
+     * created; {@link #requireAll} then counts what could be created.
+     *
+     * @param type the type of the guardrails
+     * @param classes the guardrails given by their class
+     * @param names the guardrails given by their bean name
+     * @param attribute the attribute of the classes; the one of the names has the same name followed by {@code Names}
+     */
+    private <G> void requireGuardrails(Class<G> type, Class<? extends G>[] classes, String[] names, String attribute) {
+        for (Class<? extends G> guardrail : classes) {
+            Instance<? extends G> bean = lookup.select(guardrail);
+            if (bean != null && bean.isResolvable()) {
+                continue;
+            }
+            try {
+                guardrail.getConstructor();
+            } catch (NoSuchMethodException e) {
+                throw new IllegalStateException(
+                        guardrail.getName() + ", one of " + attribute + "s, is neither a bean nor a class with a"
+                                + " public constructor without parameters",
+                        e);
+            }
+        }
+        if (classes.length > 0) {
+            return;
+        }
+        for (String name : names) {
+            Instance<G> bean = CdiLookupHelper.getInstance(lookup, type, name);
+            // No instance: the name is blank, and names nothing
+            if (bean != null && !bean.isResolvable()) {
+                throw new IllegalStateException(unresolved(bean, type, name) + ", one of " + attribute + "Names");
+            }
+        }
+    }
+
+    /** @return why a bean that is named cannot be taken: there is none, or there are several */
+    private static String unresolved(Instance<?> bean, Class<?> type, String name) {
+        boolean several = bean != null && bean.isAmbiguous();
+        String beans = (several ? "several " : "no ") + type.getSimpleName();
+        if (DEFAULT_BEAN.equals(CdiLookupHelper.resolveExpression(name))) {
+            return beans + (several ? " beans can be" : " bean is") + " the default one, asked for with \"" + name
+                    + "\"";
+        }
+        return beans + (several ? " beans are" : " bean is") + " named \"" + name + "\"";
+    }
+
+    /** @return how many guardrails are declared: the classes when there are classes, else the names */
+    private static long declared(Class<?>[] classes, String[] names) {
+        return classes.length > 0 ? classes.length : named(names);
+    }
+
+    /** @return how many of the names name something: a name that is blank once resolved names nothing */
+    private static long named(String[] names) {
+        return Arrays.stream(names)
+                .map(CdiLookupHelper::resolveExpression)
+                .filter(CdiLookupHelper::hasText)
+                .count();
+    }
+
+    /**
+     * What is declared is there once it is resolved: where it is resolved, what cannot be found or created is left out
+     * with a line in the log.
+     *
+     * @param attribute the attribute that declares them
+     */
+    private static void requireAll(long resolved, long declared, String attribute) {
+        if (resolved != declared) {
+            throw new IllegalStateException("only " + resolved + " of the " + declared + " " + attribute
+                    + " could be found or created: the log tells which are missing");
+        }
+    }
+
     /** A retrieval that is named and missing is not left out without a word: the agent would answer without it. */
     private void requireBean(Class<?> type, String name, String attribute) {
-        if (!CdiLookupHelper.hasText(name)) {
+        if (!CdiLookupHelper.hasText(CdiLookupHelper.resolveExpression(name))) {
             return;
         }
         Instance<?> bean = CdiLookupHelper.getInstance(lookup, type, name);
         if (bean == null || !bean.isResolvable()) {
-            throw new IllegalStateException(
-                    "no " + type.getSimpleName() + " bean is named \"" + name + "\", the value of " + attribute);
+            throw new IllegalStateException(unresolved(bean, type, name) + ", the value of " + attribute);
         }
     }
 

@@ -8,12 +8,12 @@ layout: page
 
 The `langchain4j-cdi-agentic-ai` module tree is an implementation of [Jakarta Agentic AI](https://jakarta.ee/specifications/agentic-ai/1.0/) with LangChain4j as the model provider. An agent is a CDI bean class annotated with `jakarta.ai.agent.Agent`; its methods are the phases of a workflow that a CDI event starts, and it talks to the model through the `jakarta.ai.agent.LargeLanguageModel` of the specification.
 
-It targets the milestone **1.0.0-M1** of the specification, which is a draft: the API will change before 1.0 (`@HandleException` is already renamed `@OnException` upstream).
+It is built against **1.0.0-SNAPSHOT**, the development snapshot of the specification after the milestone 1.0.0-M1. The specification is a draft and the API changes until 1.0: since M1, `@HandleException` is renamed `@OnException` and `@Agent` is a stereotype whose default scope is `@WorkflowScoped`.
 
 | | |
 |---|---|
-| Specification | Jakarta Agentic AI 1.0.0-M1 (`jakarta.agentic-ai:jakarta.agentic-ai-api`) |
-| TCK | The 1.0.0-M1 TCK passes on Weld (embedded) and on WildFly 38, with either extension |
+| Specification | Jakarta Agentic AI 1.0.0-SNAPSHOT (`jakarta.agentic-ai:jakarta.agentic-ai-api`) |
+| TCK | The 1.0.0-SNAPSHOT TCK passes on Weld (embedded) and on WildFly 38, with either extension |
 | Runtimes | Portable CDI extension: WildFly, Open Liberty, Payara 6, GlassFish, Weld SE. Build-compatible extension: Quarkus, Helidon. The same scenarios are run as integration tests on WildFly, Open Liberty, Payara, Quarkus and Helidon |
 
 > **Two annotations named `@Agent`.** `jakarta.ai.agent.Agent` goes on a **class** and makes it an agent of the specification. `dev.langchain4j.agentic.Agent` goes on a **method** and belongs to the [agent topologies](/agents) of LangChain4j. They do not conflict, but an import of the wrong one compiles and does nothing.
@@ -74,7 +74,7 @@ public class FraudAgent {
         notifications.send(receipt);
     }
 
-    @HandleException
+    @OnException
     void failed(LLMException e, Payment payment) {
         reviews.queue(payment);
     }
@@ -95,9 +95,9 @@ What the extension does with such a class:
 - The workflow runs on the thread that fires the event: the `@Trigger` method, then the `@Decision` and `@Action` methods in order (`order`, else the order of declaration), then the `@Outcome` method. A decision that returns `false`, `null` or a `Result` that is not a success stops the workflow.
 - Every phase is invoked on the container-managed instance: interceptors such as `@Transactional` apply to each of them.
 - A parameter of a phase receives, by its type: the event, a value an earlier phase returned (the most recent one of that type), the `LargeLanguageModel`, or a CDI bean. Parameters are validated with Jakarta Validation when the application has it.
-- An exception goes to the most specific `@HandleException` method. When the handler returns, the workflow goes on with the next phase. An exception that no handler takes reaches the code that fired the event as an `ObserverException`, with the exception of the phase as its cause.
+- An exception goes to the most specific `@OnException` method. When the handler returns, the workflow goes on with the next phase. An exception that no handler takes reaches the code that fired the event as an `ObserverException`, with the exception of the phase as its cause.
 
-In 1.0.0-M1 `@Agent` is not a bean defining annotation: in a bean archive whose discovery mode is `annotated`, give the agent a scope (`@WorkflowScoped` or `@ApplicationScoped`) so that it is discovered.
+`@Agent` is a stereotype, so a bean defining annotation, but a runtime that reads bean defining annotations from an index of the application may not know it as one when the API is not part of that index (WildFly, when the API is a module of the server that the application does not import with its annotations). There, in a bean archive whose discovery mode is `annotated`, give the agent its scope (`@WorkflowScoped` or `@ApplicationScoped`) so that it is discovered. A stereotype that gives another default scope than `@WorkflowScoped` requires the agent to declare its scope, as CDI requires of any bean with two such stereotypes.
 
 When the `@Trigger` method has several parameters, annotate the event with `@Observes`: the others then receive beans.
 
@@ -110,7 +110,7 @@ dev.langchain4j.cdi.agentic-ai.chat-model-name=my-model
 ```
 
 - **Prompts.** `{}` placeholders are replaced by the parameters: text, numbers and enums as they are, other objects as JSON. Nothing else is added to the prompt.
-- **Typed results.** `query(prompt, Verdict.class)` reads the answer with JSON Binding, so the prompt has to ask for JSON. An answer that cannot be read is an `LLMException`.
+- **Typed results.** `query(prompt, Verdict.class)` reads the answer with JSON Binding, so the prompt has to ask for JSON. An answer that cannot be read is an `LLMException`, and its exchange leaves the conversation like the one of a query that failed. What the tools did during that exchange is not undone.
 - **Conversation.** The queries of one workflow are one conversation: the model is sent the earlier prompts of the workflow and its answers, up to 100 messages (`dev.langchain4j.cdi.agentic-ai.conversation-max-messages`). A query that fails is not part of it. Outside a workflow, and on another thread than the one the workflow runs on, a query stands alone.
 - **Failures.** Whatever goes wrong with the model is an `LLMException`.
 - **`unwrap(ChatModel.class)`** gives the LangChain4j chat model.
@@ -150,9 +150,9 @@ Bean names are resolved as everywhere in LangChain4j CDI: `"#default"`, a `$\{..
 
 The conversation of a workflow keeps each prompt as it was sent to the model: with what retrieval added, and as the input guardrails rewrote it. The system message is plain text, not a template.
 
-A tool is obtained once for the agent and serves all its workflows, on every thread: make it stateless, or a bean with a normal scope. A retriever that is named and does not exist, a `systemMessage` that contains `\{\{`, and a tool class without a `@Tool` method are errors, the last two when the application is deployed.
+A tool is obtained once for the agent and serves all its workflows, on every thread: make it stateless, or a bean with a normal scope. A tool, a tool provider, a retriever or a guardrail that is declared and cannot be found or created, a `systemMessage` that contains `\{\{`, and a tool class without a `@Tool` method are errors, the last two when the application is deployed, the others at each query of the agent, before the model is asked: the agent does not answer without what it declares. When both `retrievalAugmentorName` and `contentRetrieverName` are given, the augmentor is used and the retriever is not looked for.
 
-A tool that itself queries the `LargeLanguageModel`, while the model waits for it, makes a query that stands alone: it is not part of the conversation and does not use the settings of the agent.
+A tool that itself queries the `LargeLanguageModel`, while the model waits for it or while the tool is created, makes a query that stands alone: it is not part of the conversation and does not use the settings of the agent.
 
 ## Running an agent from code
 
@@ -222,7 +222,6 @@ The build-compatible extension does what the portable one does, with these diffe
 - On Weld, so on Helidon, a phase that throws a `ReflectiveOperationException` reaches the code that fired the event with one more exception between the `ObserverException` and it.
 - The event type of a `@Trigger` method is a class, or a parameterized type whose arguments are classes or wildcards; a type variable is an error.
 - A native image is not supported: the phases are invoked by reflection, and their order of declaration is read from the class files.
-- On Helidon, as on any Weld, the rule of 1.0.0-M1 applies: in an archive discovered in `annotated` mode the agent declares its scope.
 
 Use one extension, not both. Where both kinds run (Weld), the deployment fails and says so.
 
@@ -232,7 +231,7 @@ Use one extension, not both. Where both kinds run (Weld), the deployment fails a
 
 ## Limits
 
-- An agent is a managed bean. An agent that is a session bean (`@Stateless`, `@Stateful`, `@Singleton` of Enterprise Beans) is a definition error.
+- An agent is a managed bean. An agent that is a session bean (`@Stateless`, `@Stateful`, `@Singleton` of Enterprise Beans) is a deployment error.
 - A workflow lives on one thread. Tools executed concurrently, and the sub-agents of a parallel topology, do not see the `@WorkflowScoped` beans of the workflow that started them.
 - The answer of the model for a typed result is not constrained by a JSON schema: it relies on the prompt.
 - An AI service that LangChain4j CDI builds for an agent is internal: guardrails and listeners see its interface name, not the class of the agent.
@@ -254,4 +253,4 @@ mvn verify -Pwildfly -pl langchain4j-cdi-agentic-ai/langchain4j-cdi-agentic-ai-t
 
 Add `-Dtck.implementation=langchain4j-cdi-agentic-ai-build-compatible-ext` to either command to run it against the build-compatible extension, which Weld and WildFly run too. The TCK passes in the four cases.
 
-The 24 tests it skips are the checks the TCK makes when *no* implementation is present. The M1 TCK ships its own `LargeLanguageModel` stub, so it does not exercise the one described on this page: the tests of the modules do.
+It runs 99 tests and skips none. The runner sets up the model behind the `LargeLanguageModel` as the TCK guide asks, so the TCK exercises the one described on this page.

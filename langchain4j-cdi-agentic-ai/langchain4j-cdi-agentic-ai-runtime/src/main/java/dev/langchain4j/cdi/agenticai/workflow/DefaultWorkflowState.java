@@ -77,7 +77,10 @@ final class DefaultWorkflowState implements WorkflowState {
 
     @Override
     public <T> Optional<T> find(Class<T> type) {
-        return find((Type) type).map(type::cast);
+        // The value found for int.class is an Integer, which int.class cannot cast
+        @SuppressWarnings("unchecked")
+        Class<T> boxed = (Class<T>) MethodType.methodType(type).wrap().returnType();
+        return find((Type) type).map(boxed::cast);
     }
 
     /**

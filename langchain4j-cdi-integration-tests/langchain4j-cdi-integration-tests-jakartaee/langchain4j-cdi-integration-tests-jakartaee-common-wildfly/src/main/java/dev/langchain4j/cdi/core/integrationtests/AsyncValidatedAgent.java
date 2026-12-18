@@ -3,7 +3,7 @@ package dev.langchain4j.cdi.core.integrationtests;
 import dev.langchain4j.cdi.integrationtests.agentsuite.AgentJournal;
 import jakarta.ai.agent.Action;
 import jakarta.ai.agent.Agent;
-import jakarta.ai.agent.HandleException;
+import jakarta.ai.agent.OnException;
 import jakarta.ai.agent.Trigger;
 import jakarta.ai.agent.WorkflowScoped;
 import jakarta.enterprise.event.ObservesAsync;
@@ -44,7 +44,7 @@ public class AsyncValidatedAgent {
         journal.add(request.id(), "action");
     }
 
-    @HandleException
+    @OnException
     void invalid(ConstraintViolationException failure, Request request) {
         journal.add(
                 request.id(),

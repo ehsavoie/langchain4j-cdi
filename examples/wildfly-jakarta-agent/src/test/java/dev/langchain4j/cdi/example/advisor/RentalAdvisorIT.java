@@ -1,6 +1,8 @@
 package dev.langchain4j.cdi.example.advisor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
 import java.io.IOException;
@@ -17,30 +19,51 @@ import org.jboss.arquillian.test.api.ArquillianResource;
 import org.jboss.shrinkwrap.api.ShrinkWrap;
 import org.jboss.shrinkwrap.api.importer.ZipImporter;
 import org.jboss.shrinkwrap.api.spec.WebArchive;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 /**
  * Deploys the application on the WildFly server the build provisioned and asks the agent for advice. The tests need no
- * Ollama: the application is deployed with {@link CannedModel}.
+ * Ollama: {@link OllamaStub} answers in its place, so the application runs as it is packaged, from the REST resource to
+ * the HTTP request its chat model sends.
  */
 @ExtendWith(ArquillianExtension.class)
 @RunAsClient
 class RentalAdvisorIT {
 
-    /** The application as the build packaged it, with the model of the tests added. */
+    private static final String ADVICE = "A \"family car\":\nthe mountains want room.";
+
+    private static OllamaStub ollama;
+
+    @BeforeAll
+    static void startOllama() throws IOException {
+        ollama = new OllamaStub();
+    }
+
+    @AfterAll
+    static void stopOllama() {
+        // Not started when its port was taken
+        if (ollama != null) {
+            ollama.close();
+        }
+    }
+
+    /** The application as the build packaged it, under another name than the one the server already has. */
     @Deployment(testable = false)
     static WebArchive application() {
         return ShrinkWrap.create(ZipImporter.class, "rental-advisor-test.war")
                 .importFrom(new File("target/ROOT.war"))
-                .as(WebArchive.class)
-                .addClass(CannedModel.class);
+                .as(WebArchive.class);
     }
 
     @ArquillianResource
     URL application;
 
-    /** The root of the test deployment; the application itself is at the root of the server. */
+    /**
+     * The root of the test deployment; the application the server was provisioned with is at the root of the server.
+     */
     private URI advice(String path) throws URISyntaxException {
         return application.toURI().resolve(path);
     }
@@ -57,27 +80,53 @@ class RentalAdvisorIT {
 
     @Test
     void anInquiryRunsTheWorkflowAndGetsItsAdvice() throws Exception {
+        ollama.answerWith(ADVICE);
+
         HttpResponse<String> response = ask(advice("advice"), "a week in the mountains with two kids");
 
-        // Only the model of the tests answers this
         assertEquals(200, response.statusCode());
-        assertEquals("A family car, for a week in the mountains with two kids", response.body());
+        assertEquals(ADVICE, response.body());
+        // One request, to the model of the configuration, with the system message of @LlmSettings and the prompt of
+        // the action with the need in place
+        assertEquals(1, ollama.requests().size());
+        String sent = ollama.requests().get(0);
+        assertTrue(sent.contains("llama3.1:latest"), sent);
+        assertTrue(sent.contains("You work at the desk of Miles of Smiles"), sent);
+        assertTrue(sent.contains("A customer needs a car for this: a week in the mountains with two kids"), sent);
     }
 
     @Test
     void theDecisionStopsTheWorkflowOfAnEmptyInquiry() throws Exception {
+        ollama.answerWith(ADVICE);
+
         HttpResponse<String> response = ask(advice("advice"), "   ");
 
         assertEquals(400, response.statusCode());
         assertEquals("Tell us in a few words what you need the car for.", response.body());
+        // The decision stopped the workflow before the action: the model was not asked
+        assertTrue(ollama.requests().isEmpty());
     }
 
-    /** The application as it is shipped, at the root of the server: an empty inquiry stops before the model. */
     @Test
-    void theShippedApplicationIsDeployedToo() throws Exception {
-        HttpResponse<String> response = ask(advice("/advice"), "   ");
+    void aModelThatFailsIsReportedAsUnavailable() throws Exception {
+        ollama.fail();
 
-        assertEquals(400, response.statusCode());
-        assertEquals("Tell us in a few words what you need the car for.", response.body());
+        HttpResponse<String> response = ask(advice("advice"), "a weekend in Paris");
+
+        assertEquals(503, response.statusCode());
+        assertTrue(response.body().startsWith("The model cannot be reached."), response.body());
+        // Refused by the stub, not by a port nothing listens on
+        assertFalse(ollama.requests().isEmpty());
+    }
+
+    /** The application the server was provisioned with, at the root of the server. */
+    @Test
+    void theShippedApplicationAnswersToo() throws Exception {
+        ollama.answerWith(ADVICE);
+
+        HttpResponse<String> response = ask(advice("/advice"), "a week in the mountains with two kids");
+
+        assertEquals(200, response.statusCode());
+        assertEquals(ADVICE, response.body());
     }
 }

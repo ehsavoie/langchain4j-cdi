@@ -15,8 +15,8 @@ import dev.langchain4j.model.chat.response.ChatResponse;
 import jakarta.ai.agent.Action;
 import jakarta.ai.agent.Agent;
 import jakarta.ai.agent.Decision;
-import jakarta.ai.agent.HandleException;
 import jakarta.ai.agent.LargeLanguageModel;
+import jakarta.ai.agent.OnException;
 import jakarta.ai.agent.Outcome;
 import jakarta.ai.agent.Result;
 import jakarta.ai.agent.Trigger;
@@ -30,6 +30,7 @@ import jakarta.enterprise.inject.Specializes;
 import jakarta.enterprise.inject.Stereotype;
 import jakarta.enterprise.inject.spi.Bean;
 import jakarta.enterprise.inject.spi.BeanManager;
+import jakarta.enterprise.inject.spi.DefinitionException;
 import jakarta.enterprise.util.AnnotationLiteral;
 import jakarta.enterprise.util.TypeLiteral;
 import jakarta.inject.Inject;
@@ -143,7 +144,7 @@ class AgenticAiBuildCompatibleExtensionTest {
             throw new IllegalArgumentException("not handled: " + broken.text());
         }
 
-        @HandleException
+        @OnException
         void recover(IllegalStateException e) {
             trace.add("recovered from " + e.getMessage());
         }
@@ -471,13 +472,12 @@ class AgenticAiBuildCompatibleExtensionTest {
     }
 
     @Test
-    void theScopeOfAStereotypeIsKept() {
-        start(SharedAgent.class);
-        BeanManager beanManager = container.getBeanManager();
-
-        Bean<?> shared = beanManager.resolve(beanManager.getBeans("sharedAgent"));
-
-        assertThat(shared.getScope()).isEqualTo(ApplicationScoped.class);
+    void aStereotypeWithAnotherScopeThanAgentNeedsTheScopeOnTheAgent() {
+        // @Agent is a stereotype whose default scope is @WorkflowScoped: with another default scope there is none, and
+        // the container refuses the bean
+        assertThatThrownBy(() -> start(SharedAgent.class))
+                .isInstanceOf(DefinitionException.class)
+                .hasMessageContaining("SharedAgent");
     }
 
     /** Not an agent: its trigger is the trigger of the agents that extend it. */

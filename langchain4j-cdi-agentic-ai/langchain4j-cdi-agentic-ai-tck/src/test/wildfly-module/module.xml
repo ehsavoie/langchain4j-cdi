@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    The Jakarta Agentic AI API as a module of the WildFly the TCK runs on: the API is part of the server, as the TCK
+    expects (SignatureTests reads it from the file system). Each test archive depends on it, see ImplementationLibraries.
+-->
+<module name="jakarta.ai.agent.api" xmlns="urn:jboss:module:1.9">
+    <resources>
+        <resource-root path="jakarta.agentic-ai-api.jar"/>
+    </resources>
+    <dependencies>
+        <module name="jakarta.enterprise.api"/>
+    </dependencies>
+</module>

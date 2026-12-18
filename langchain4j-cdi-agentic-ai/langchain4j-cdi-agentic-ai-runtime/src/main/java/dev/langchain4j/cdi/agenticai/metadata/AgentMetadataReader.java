@@ -3,8 +3,8 @@ package dev.langchain4j.cdi.agenticai.metadata;
 import jakarta.ai.agent.Action;
 import jakarta.ai.agent.Agent;
 import jakarta.ai.agent.Decision;
-import jakarta.ai.agent.HandleException;
 import jakarta.ai.agent.LargeLanguageModel;
+import jakarta.ai.agent.OnException;
 import jakarta.ai.agent.Outcome;
 import jakarta.ai.agent.Trigger;
 import jakarta.ai.agent.WorkflowScoped;
@@ -47,10 +47,10 @@ public final class AgentMetadataReader {
     private static final Logger LOGGER = Logger.getLogger(AgentMetadataReader.class.getName());
 
     /**
-     * The annotation of the exception handlers. The specification renames it {@code OnException} after 1.0.0-M1: this
+     * The annotation of the exception handlers, {@code HandleException} in 1.0.0-M1: should it be renamed again, this
      * is the only place to change.
      */
-    private static final Class<? extends Annotation> EXCEPTION_HANDLER = HandleException.class;
+    private static final Class<? extends Annotation> EXCEPTION_HANDLER = OnException.class;
 
     private static final Map<Phase, Class<? extends Annotation>> PHASE_ANNOTATIONS = phaseAnnotations();
 

@@ -110,8 +110,6 @@
                         <include>**/*Test.class</include>
                     </includes>
                     <systemPropertyVariables>
-                        <!-- Turns on the tests that need an implementation, off those that need none -->
-                        <jakarta.ai.agent.tck.implementation.present>true</jakarta.ai.agent.tck.implementation.present>
                         <!-- See EmbeddedContainerLifecycleMethods: Arquillian skips @BeforeEach with an embedded container -->
                         <langchain4j.cdi.agenticai.tck.container>${tck.container}</langchain4j.cdi.agenticai.tck.container>
                         <junit.jupiter.extensions.autodetection.enabled>true</junit.jupiter.extensions.autodetection.enabled>
@@ -143,6 +141,19 @@
                     <artifactId>weld-core-impl</artifactId>
                     <scope>test</scope>
                 </dependency>
+                <!-- ValidationTests: a Jakarta Validation provider, which a server has -->
+                <dependency>
+                    <groupId>org.hibernate.validator</groupId>
+                    <artifactId>hibernate-validator</artifactId>
+                    <version>8.0.4.Final</version>
+                    <scope>test</scope>
+                </dependency>
+                <dependency>
+                    <groupId>org.glassfish.expressly</groupId>
+                    <artifactId>expressly</artifactId>
+                    <version>5.0.0</version>
+                    <scope>test</scope>
+                </dependency>
                 <!--
                     What runs a build-compatible extension on Weld. The embedded container brings an early version
                     of it, which does not work with this Weld.
@@ -165,6 +176,7 @@
             <properties>
                 <tck.container>server</tck.container>
                 <tck.libraries>${project.build.directory}/implementation-libs</tck.libraries>
+                <tck.api.module>${project.build.directory}/wildfly-${wildfly.version}/modules/jakarta/ai/agent/api/main</tck.api.module>
             </properties>
             <dependencies>
                 <dependency>
@@ -243,7 +255,50 @@
                                 <phase>process-test-classes</phase>
                                 <configuration>
                                     <includeScope>runtime</includeScope>
+                                    <!-- Part of the server: see copy-api -->
+                                    <excludeArtifactIds>jakarta.agentic-ai-api</excludeArtifactIds>
                                     <outputDirectory>${tck.libraries}</outputDirectory>
+                                </configuration>
+                            </execution>
+                            <!-- The API is a module of the server, which the TCK expects to provide it -->
+                            <execution>
+                                <id>copy-api</id>
+                                <goals>
+                                    <goal>copy</goal>
+                                </goals>
+                                <phase>process-test-classes</phase>
+                                <configuration>
+                                    <artifactItems>
+                                        <artifactItem>
+                                            <groupId>jakarta.agentic-ai</groupId>
+                                            <artifactId>jakarta.agentic-ai-api</artifactId>
+                                            <version>${jakarta.agentic-ai.version}</version>
+                                            <destFileName>jakarta.agentic-ai-api.jar</destFileName>
+                                        </artifactItem>
+                                    </artifactItems>
+                                    <outputDirectory>${tck.api.module}</outputDirectory>
+                                    <overWriteSnapshots>true</overWriteSnapshots>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-resources-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>api-module-descriptor</id>
+                                <goals>
+                                    <goal>copy-resources</goal>
+                                </goals>
+                                <phase>process-test-classes</phase>
+                                <configuration>
+                                    <outputDirectory>${tck.api.module}</outputDirectory>
+                                    <resources>
+                                        <resource>
+                                            <directory>src/test/wildfly-module</directory>
+                                        </resource>
+                                    </resources>
                                 </configuration>
                             </execution>
                         </executions>

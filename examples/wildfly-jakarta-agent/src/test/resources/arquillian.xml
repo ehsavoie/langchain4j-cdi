@@ -7,6 +7,9 @@
     <container default="true" qualifier="managed">
         <configuration>
             <property name="jbossHome">target/server</property>
+            <!-- Ollama is the stub of the tests (OllamaStub): the application itself is deployed as it is packaged -->
+            <!-- This property replaces the arguments the container starts the server with: they are given again -->
+            <property name="javaVmArguments">-Xms64m -Xmx512m -Djava.net.preferIPv4Stack=true -Djava.awt.headless=true -Djboss.modules.system.pkgs=org.jboss.byteman -Ddev.langchain4j.cdi.plugin.chat-model.config.base-url=http://127.0.0.1:${ollama.stub.port:18434}</property>
         </configuration>
     </container>
 </arquillian>

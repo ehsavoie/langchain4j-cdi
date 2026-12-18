@@ -7,8 +7,8 @@ import static org.assertj.core.api.Assertions.tuple;
 import jakarta.ai.agent.Action;
 import jakarta.ai.agent.Agent;
 import jakarta.ai.agent.Decision;
-import jakarta.ai.agent.HandleException;
 import jakarta.ai.agent.LargeLanguageModel;
+import jakarta.ai.agent.OnException;
 import jakarta.ai.agent.Outcome;
 import jakarta.ai.agent.Result;
 import jakarta.ai.agent.Trigger;
@@ -200,11 +200,15 @@ class AgentMetadataReaderTest {
         }
 
         @Test
-        void theScopeOfAStereotypeIsFound() {
-            AgentMetadata metadata = AgentMetadataReader.read(StereotypedAgent.class);
-
-            assertThat(metadata.scope()).isEqualTo(ApplicationScoped.class);
-            assertThat(metadata.errors()).isEmpty();
+        void aStereotypeWithAnotherScopeThanAgentNeedsTheScopeOnTheClass() {
+            // @Agent is a stereotype whose default scope is @WorkflowScoped: with another stereotype that gives another
+            // scope there is no default scope, and CDI requires the class to declare one
+            assertSingleError(
+                    AgentMetadataReader.read(StereotypedAgent.class),
+                    "StereotypedAgent",
+                    "stereotypes with several scopes",
+                    "@ApplicationScoped",
+                    "@WorkflowScoped");
         }
 
         @Test
@@ -245,11 +249,15 @@ class AgentMetadataReaderTest {
         }
 
         @Test
-        void theScopeOfAStereotypeOfAStereotypeIsFound() {
-            AgentMetadata metadata = AgentMetadataReader.read(NestedStereotypeAgent.class);
-
-            assertThat(metadata.scope()).isEqualTo(ApplicationScoped.class);
-            assertThat(metadata.errors()).isEmpty();
+        void aStereotypeOfAStereotypeWithAnotherScopeThanAgentNeedsTheScopeOnTheClass() {
+            // @Agent is a stereotype whose default scope is @WorkflowScoped: with another stereotype that gives another
+            // scope there is no default scope, and CDI requires the class to declare one
+            assertSingleError(
+                    AgentMetadataReader.read(NestedStereotypeAgent.class),
+                    "NestedStereotypeAgent",
+                    "stereotypes with several scopes",
+                    "@ApplicationScoped",
+                    "@WorkflowScoped");
         }
 
         @Test
@@ -775,10 +783,10 @@ class AgentMetadataReaderTest {
         @Trigger
         void onOrder(@Observes Order order) {}
 
-        @HandleException
+        @OnException
         void onState(IllegalStateException e, Order order) {}
 
-        @HandleException
+        @OnException
         void onAny(Throwable e) {}
     }
 
@@ -787,15 +795,15 @@ class AgentMetadataReaderTest {
         @Trigger
         void onOrder(@Observes Order order) {}
 
-        @HandleException
+        @OnException
         String returning(RuntimeException e) {
             return "";
         }
 
-        @HandleException
+        @OnException
         void withoutException(Order order) {}
 
-        @HandleException
+        @OnException
         void withoutParameter() {}
     }
 
@@ -804,18 +812,18 @@ class AgentMetadataReaderTest {
         @Trigger
         void onOrder(@Observes Order order) {}
 
-        @HandleException
+        @OnException
         void first(IllegalStateException e) {}
 
-        @HandleException
+        @OnException
         void second(IllegalStateException e, Order order) {}
     }
 
     static class HandlingBase {
-        @HandleException
+        @OnException
         void onState(IllegalStateException e) {}
 
-        @HandleException
+        @OnException
         void onAny(Exception e) {}
     }
 
@@ -824,7 +832,7 @@ class AgentMetadataReaderTest {
         @Trigger
         void onOrder(@Observes Order order) {}
 
-        @HandleException
+        @OnException
         void onMyState(IllegalStateException e) {}
     }
 
@@ -899,8 +907,8 @@ class AgentMetadataReaderTest {
 
             assertThat(metadata.errors()).hasSize(3);
             assertThat(metadata.errors())
-                    .anySatisfy(error ->
-                            assertThat(error).contains("returning(RuntimeException)", "@HandleException", "void"));
+                    .anySatisfy(
+                            error -> assertThat(error).contains("returning(RuntimeException)", "@OnException", "void"));
             assertThat(metadata.errors())
                     .anySatisfy(error -> assertThat(error).contains("withoutException(Order)", "first parameter"));
             assertThat(metadata.errors())
